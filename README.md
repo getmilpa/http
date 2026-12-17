@@ -17,10 +17,9 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-API%20reference-blue.svg)](https://getmilpa.github.io/http/)
 
-`milpa/http` carries the contracts for Milpa's web tier — routing and its integration with
-PSR-15 middleware, and nothing else. It sits one layer above `milpa/core` and speaks the
-PHP-FIG standards directly: PSR-7 for the request, PSR-15 for handlers and middleware. **No
-kernel, no concrete router, no middleware runner** — just the typed seams everything binds to.
+`milpa/http` provides a route matcher, a URL generator and an immutable route declaration.
+It uses PSR-7 messages, PSR-15 middleware and a PSR-17 factory for JSON responses.
+The host runtime dispatches the matched controller and runs middleware.
 
 ## Install
 
@@ -30,14 +29,9 @@ composer require milpa/http
 
 ## What it is
 
-Milpa splits its surface into small, dependency-light contract packages. `milpa/core` holds
-the framework-agnostic heart; `milpa/http` adds the **web tier** on top. It is deliberately
-minimal:
-
 - **`HttpMethod`** — a typed verb enum (`isSafe()`, `isIdempotent()`). No `'GET|POST'` strings.
 - **`Route`** — one immutable value that is *also* the `#[Route]` attribute you put on a
-  handler. Path, verbs, name, host, priority, defaults, and per-route middleware — the single
-  source of truth used by both the declaration and the match.
+  handler. The declaration and the match share the path, verbs, name and per-route middleware.
 - **`RouterInterface`** — `match(ServerRequestInterface): RouteResult`. A pure function: it
   never throws for a miss and never builds a response. A 404 or 405 is an expected result.
 - **`RouteResult`** — the typed, never-null outcome (`MATCHED` / `NOT_FOUND` /
@@ -46,11 +40,7 @@ minimal:
   PSR-15: turn a matched route's `HandlerReference` into a live `RequestHandlerInterface`, and
   its per-route middleware `class-string`s into live `MiddlewareInterface`s.
 - **`UrlGeneratorInterface`** — reverse routing (name → URL) with a typed `UrlReferenceType`.
-
-**Be honest about scope:** this package ships the **contracts only**. It does not match
-requests, dispatch middleware, or boot a server by itself — it defines the seams a concrete
-web runtime implements. Templating and lifecycle events are *not* here: routing is a PSR-15
-middleware pipeline, and the view layer is a separate tier.
+- **`JsonResponse::of()`** creates a JSON response using the PSR-17 factory supplied by the caller.
 
 ## The shape
 
@@ -72,9 +62,8 @@ final class ShowUser
 }
 ```
 
-A provider that declares a table by hand says each verb once, names the handler the way a
-controller is named, and declares its door once for the group — the constructor stays the canon and
-these produce the very same `Route` values:
+A provider can use the verb factories to build the same immutable values.
+Here, both workspace routes use the middleware in `$gate`.
 
 ```php
 use Milpa\Http\Routing\Route;
@@ -88,11 +77,48 @@ return [
 ];
 ```
 
-`HandlerReference::of()` accepts `[Controller::class, 'method']` and refuses anything else by shape, naming
-what it received. Only `get` and `post` exist, and only the pair is accepted: the other verbs and a bare
-`Controller::class` arrive with their first consumer.
+`Route::get()`, `post()`, `put()`, `patch()` and `delete()` all take a path, a
+`[Controller::class, 'method']` pair and an optional name. `HandlerReference::of()`
+checks the pair before dispatch. Use `withMiddleware()` to replace the entries
+on one route or `behind()` to prepend middleware to several routes.
 
-Match a PSR-7 request and branch on the typed status — no nulls, no exceptions for a miss:
+Each entry can be a PSR-15 instance or a non-empty class name. The container
+resolves names at dispatch. Use `milpa/runtime >=0.19` for instance middleware
+on individual routes. Existing class-name declarations and repeatable
+`#[Route]` attributes keep working.
+
+## Groups and REST routes
+
+`Route::group()` prepends middleware, joins path segments with one slash and
+prefixes existing names. A child at `/` matches the group base. Both `api` and
+`api.` produce names such as `api.users.show`. Unnamed routes stay unnamed.
+
+```php
+use Milpa\Http\Routing\Route;
+
+return Route::group('/api/', [
+    ...Route::crud('/users', UserController::class, namePrefix: 'users', only: ['index', 'show']),
+    Route::patch('/profile', [ProfileController::class, 'patch'], 'profile.patch'),
+], middleware: [$session, AuditMiddleware::class], namePrefix: 'api');
+```
+
+The example exposes `GET /api/users`, `GET /api/users/{id}` and `PATCH /api/profile`.
+Omitting `only` declares all six actions in the order below. An empty selection
+declares none. Unknown actions and blank prefixes or controllers throw
+`InvalidArgumentException`. The root path `/` is a valid prefix.
+
+| Controller method | Verb | Path for prefix `/users` |
+| --- | --- | --- |
+| `index` | GET | `/users` |
+| `store` | POST | `/users` |
+| `show` | GET | `/users/{id}` |
+| `update` | PUT | `/users/{id}` |
+| `patch` | PATCH | `/users/{id}` |
+| `destroy` | DELETE | `/users/{id}` |
+
+## Matching requests
+
+Use the match status to select a handler or an error response.
 
 ```php
 use Milpa\Http\Routing\MatchStatus;
@@ -111,22 +137,37 @@ $response = match ($result->status) {
 };
 ```
 
+## JSON responses
+
+Pass your application's `ResponseFactoryInterface` to `JsonResponse::of()`.
+The default status is 200 and the default media type is `application/json; charset=utf-8`.
+Header names are case-insensitive. Encoding preserves Unicode and slashes and throws
+`JsonException` on invalid data.
+
+```php
+use Milpa\Http\JsonResponse;
+
+return JsonResponse::of($factory, ['path' => '/café/42'], 201, [
+    'Location' => '/items/42',
+]);
+```
+
 ## What's inside
 
 | Namespace | What it provides |
 |-----------|------------------|
-| `Milpa\Http` | `HttpMethod` — the typed HTTP-verb vocabulary |
-| `Milpa\Http\Routing` | `Route` (+ `#[Route]` attribute), `RouteResult`, `MatchStatus`, `HandlerReference`, `RouterInterface`, `HandlerResolverInterface`, `MiddlewareResolverInterface`, `UrlGeneratorInterface`, `UrlReferenceType` |
+| `Milpa\Http` | `HttpMethod`, `JsonResponse` |
+| `Milpa\Http\Routing` | `Route` (+ `#[Route]` attribute), `RouteResult`, `MatchStatus`, `HandlerReference`, `RouterInterface`, `Router`, `HandlerResolverInterface`, `MiddlewareResolverInterface`, `UrlGeneratorInterface`, `UrlGenerator`, `UrlReferenceType` |
 | `Milpa\Http\Exceptions` | `RoutingExceptionInterface` (marker) + `RouteNotFoundException`, `MissingRouteParametersException` (reverse-routing only) |
 
-Every public symbol carries a DocBlock. A match miss is never an exception — it is
-`RouteResult::notFound()`; the exceptions are raised only by URL generation, where an unknown
-route name or a missing parameter is a bug in the caller.
+Every public symbol carries a DocBlock. A route miss returns `RouteResult::notFound()`.
+URL generation raises an exception for an unknown name or a missing parameter.
 
 ## Requirements
 
 - PHP **≥ 8.3**
-- [`milpa/core`](https://packagist.org/packages/milpa/core) **^0.6**
+- [`milpa/core`](https://packagist.org/packages/milpa/core) **>=0.6.2 <1.0**
+- [`psr/http-factory`](https://packagist.org/packages/psr/http-factory) **^1.0**
 - [`psr/http-message`](https://packagist.org/packages/psr/http-message) **^2.0**,
   [`psr/http-server-handler`](https://packagist.org/packages/psr/http-server-handler) **^1.0**,
   [`psr/http-server-middleware`](https://packagist.org/packages/psr/http-server-middleware) **^1.0**

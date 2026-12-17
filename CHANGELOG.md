@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/getmilpa/http/compare/v0.5.0...v0.6.0) (2026-12-17)
+
+### Features
+
+* Declare PUT, PATCH and DELETE handlers with the same controller pairs as GET and POST. Compose named groups with outer middleware and select REST routes with `Route::crud()`.
+* Accept configured PSR-15 instances alongside class names. Use `milpa/runtime` 0.19.0 or later to dispatch routes with instances.
+* Create JSON responses with `JsonResponse::of()` and a PSR-17 factory. Explicit headers override the default JSON media type regardless of case. Encoding errors raise `JsonException`.
+
 ## [0.5.0](https://github.com/getmilpa/http/compare/v0.4.0...v0.5.0) (2026-09-14)
 
 

@@ -15,12 +15,12 @@ declare(strict_types=1);
 namespace Milpa\Http\Routing;
 
 use Milpa\Http\HttpMethod;
+use Psr\Http\Server\MiddlewareInterface;
 
 /**
- * The one canonical route: the same immutable type you declare with `#[Route(...)]` on a
- * controller method AND the value a matcher returns inside a {@see RouteResult}. It holds
- * only static route facts — path, verbs, name, host, priority, defaults and per-route
- * middleware; per-request path arguments live on the RouteResult.
+ * An immutable route used as a repeatable method attribute and as the match inside a {@see RouteResult}.
+ * Middleware runs outermost first. A class name defers construction to the host container.
+ * Each configured PSR-15 instance is used as supplied.
  *
  * The `handler` is null only between declaration (an attribute cannot name its own method
  * as a constant expression) and binding: the kernel calls {@see self::withHandler()} once
@@ -29,18 +29,25 @@ use Milpa\Http\HttpMethod;
 #[\Attribute(\Attribute::TARGET_METHOD | \Attribute::IS_REPEATABLE)]
 final readonly class Route
 {
+    private const CRUD = [
+        'index' => [HttpMethod::GET, ''],
+        'store' => [HttpMethod::POST, ''],
+        'show' => [HttpMethod::GET, '{id}'],
+        'update' => [HttpMethod::PUT, '{id}'],
+        'patch' => [HttpMethod::PATCH, '{id}'],
+        'destroy' => [HttpMethod::DELETE, '{id}'],
+    ];
+
     /** @var non-empty-list<HttpMethod> */
     public array $methods;
 
     /**
-     * `$host`, `$priority` and `$defaults` used to sit here and were removed: the matcher never read one
-     * of them, so they were three promises this package did not keep — and a declaration a reader can set
-     * and nothing obeys is worse than an absent feature, because it looks like a feature (greenhouse
-     * decisions/0213 row 5, decisions/0215). Whoever wants host matching or an explicit priority proposes
-     * them WITH the matcher that honours them.
+     * Declare a route with one or more HTTP methods and optional PSR-15 middleware.
      *
-     * @param HttpMethod|non-empty-list<HttpMethod> $methods    one verb, or a list of verbs
-     * @param list<class-string>                    $middleware per-route PSR-15 middleware (kernel resolves via PSR-11)
+     * @param HttpMethod|non-empty-list<HttpMethod>                       $methods
+     * @param list<class-string<MiddlewareInterface>|MiddlewareInterface> $middleware
+     *
+     * @throws \InvalidArgumentException for an invalid middleware entry
      */
     public function __construct(
         public string $path,
@@ -49,16 +56,12 @@ final readonly class Route
         public array $middleware = [],
         public ?HandlerReference $handler = null,
     ) {
+        self::validateMiddleware($middleware);
         $this->methods = \is_array($methods) ? $methods : [$methods];
     }
 
     /**
      * A `GET` route, its handler named the way a controller is named: `[Controller::class, 'method']`.
-     *
-     * The constructor stays the canon; this produces the same value with the verb said once, as the
-     * method name, and the reference derived from the pair ({@see HandlerReference::of()}, greenhouse
-     * decisions/0388). Only the verbs with a consumer in the family exist here — `put`/`patch`/`delete`
-     * arrive with their first caller.
      *
      * @param array<mixed> $handler
      */
@@ -78,30 +81,167 @@ final readonly class Route
     }
 
     /**
-     * The same routes, each behind one door: the given middleware is prepended — outermost, the position
-     * the constructor's list gives it — to whatever each route already carries, so a provider declares
-     * its gate once for the group instead of once per route. Keys are not preserved: the argument is a list.
+     * A `PUT` route with a controller and method pair.
      *
-     * @param list<class-string> $middleware
+     * @param array<mixed> $handler
+     */
+    public static function put(string $path, array $handler, ?string $name = null): self
+    {
+        return new self($path, HttpMethod::PUT, $name, [], HandlerReference::of($handler));
+    }
+
+    /**
+     * A `PATCH` route with a controller and method pair.
+     *
+     * @param array<mixed> $handler
+     */
+    public static function patch(string $path, array $handler, ?string $name = null): self
+    {
+        return new self($path, HttpMethod::PATCH, $name, [], HandlerReference::of($handler));
+    }
+
+    /**
+     * A `DELETE` route with a controller and method pair.
+     *
+     * @param array<mixed> $handler
+     */
+    public static function delete(string $path, array $handler, ?string $name = null): self
+    {
+        return new self($path, HttpMethod::DELETE, $name, [], HandlerReference::of($handler));
+    }
+
+    /**
+     * Copy the routes under a common path. Group middleware runs before each child's middleware.
+     * A name prefix applies only to named routes and accepts an optional trailing dot.
+     *
+     * @param list<self>                                                  $routes
+     * @param list<class-string<MiddlewareInterface>|MiddlewareInterface> $middleware
+     *
+     * @return list<self>
+     */
+    public static function group(string $prefix, array $routes, array $middleware = [], ?string $namePrefix = null): array
+    {
+        self::validateMiddleware($middleware);
+        $group = [];
+        foreach ($routes as $route) {
+            $group[] = new self(
+                self::joinPath($prefix, $route->path),
+                $route->methods,
+                self::prefixedName($namePrefix, $route->name),
+                [...$middleware, ...$route->middleware],
+                $route->handler,
+            );
+        }
+
+        return $group;
+    }
+
+    /**
+     * Declare collection and item routes in REST order. Each action names its controller method.
+     * Pass `only: []` to expose no actions or omit `only` to expose all six.
+     *
+     * @param class-string                                                $controller
+     * @param list<class-string<MiddlewareInterface>|MiddlewareInterface> $middleware
+     * @param list<string>|null                                           $only       a subset of index, store, show, update, patch and destroy
+     *
+     * @return list<self>
+     *
+     * @throws \InvalidArgumentException for an empty path or controller, an unknown action or invalid middleware
+     */
+    public static function crud(string $prefix, string $controller, array $middleware = [], ?string $namePrefix = null, ?array $only = null): array
+    {
+        if (trim($prefix) === '' || trim($controller) === '') {
+            throw new \InvalidArgumentException('A CRUD route requires a non-empty prefix and controller.');
+        }
+        self::validateMiddleware($middleware);
+        $actions = $only === null ? self::CRUD : self::selectActions($only);
+        $routes = [];
+        foreach ($actions as $action => [$method, $path]) {
+            $routes[] = new self(
+                self::joinPath($prefix, $path),
+                $method,
+                $namePrefix === null ? null : self::prefixedName($namePrefix, $action),
+                $middleware,
+                HandlerReference::of([$controller, $action]),
+            );
+        }
+
+        return $routes;
+    }
+
+    /**
+     * Validate the complete selection before constructing any route.
+     *
+     * @param array<mixed> $only
+     *
+     * @return array<string, array{HttpMethod, string}>
+     */
+    private static function selectActions(array $only): array
+    {
+        $selected = [];
+        foreach ($only as $action) {
+            if (!\is_string($action) || !isset(self::CRUD[$action])) {
+                throw new \InvalidArgumentException('Unknown CRUD action. Choose from ' . implode(', ', array_keys(self::CRUD)) . '.');
+            }
+            $selected[$action] = true;
+        }
+
+        return array_intersect_key(self::CRUD, $selected);
+    }
+
+    /** Keep literal segments such as `0` while dropping empty segments. */
+    private static function joinPath(string $prefix, string $path): string
+    {
+        $segments = explode('/', $prefix . '/' . $path);
+
+        return '/' . implode('/', array_filter($segments, static fn (string $part): bool => $part !== ''));
+    }
+
+    /** Preserve unnamed routes and join named segments with one dot. */
+    private static function prefixedName(?string $prefix, ?string $name): ?string
+    {
+        return $prefix === null || $name === null ? $name : rtrim($prefix, '.') . '.' . $name;
+    }
+
+    /**
+     * Prepend the same middleware to each route, keeping the existing entries innermost.
+     *
+     * @param list<class-string<MiddlewareInterface>|MiddlewareInterface> $middleware
      *
      * @return list<self>
      */
     public static function behind(array $middleware, self ...$routes): array
     {
+        self::validateMiddleware($middleware);
+
         return array_map(
             static fn (self $route): self => $route->withMiddleware([...$middleware, ...$route->middleware]),
-            $routes,
+            array_values($routes),
         );
     }
 
     /**
      * Return a copy carrying the given per-route middleware, outermost first.
      *
-     * @param list<class-string> $middleware
+     * @param list<class-string<MiddlewareInterface>|MiddlewareInterface> $middleware
      */
     public function withMiddleware(array $middleware): self
     {
         return new self($this->path, $this->methods, $this->name, $middleware, $this->handler);
+    }
+
+    /**
+     * Validate declarations without autoloading middleware before the container is ready.
+     *
+     * @param array<mixed> $middleware
+     */
+    private static function validateMiddleware(array $middleware): void
+    {
+        foreach ($middleware as $entry) {
+            if (!$entry instanceof MiddlewareInterface && (!\is_string($entry) || trim($entry) === '')) {
+                throw new \InvalidArgumentException('Route middleware must be a non-empty class name or a PSR-15 middleware instance.');
+            }
+        }
     }
 
     /** Bind the handler discovered by attribute reflection, returning a new instance. */

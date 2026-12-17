@@ -64,12 +64,7 @@ final readonly class HandlerReference implements \Stringable
      */
     public static function of(array $handler): self
     {
-        if (
-            \count($handler) === 2
-            && array_is_list($handler)
-            && \is_string($handler[0]) && $handler[0] !== ''
-            && \is_string($handler[1]) && $handler[1] !== ''
-        ) {
+        if (self::isHandlerPair($handler)) {
             return new self($handler[0], $handler[1]);
         }
 
@@ -77,6 +72,22 @@ final readonly class HandlerReference implements \Stringable
             'A handler is named as [Controller::class, \'method\']; received '
             . json_encode($handler, \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_PARTIAL_OUTPUT_ON_ERROR) . '.',
         );
+    }
+
+    /**
+     * Recognize a symbolic controller and method pair. The host resolves the class at dispatch,
+     * so declaring a route never needs to autoload its controller.
+     *
+     * @param array<mixed> $handler
+     *
+     * @phpstan-assert-if-true array{class-string, non-empty-string} $handler
+     */
+    private static function isHandlerPair(array $handler): bool
+    {
+        return \count($handler) === 2
+            && array_is_list($handler)
+            && \is_string($handler[0]) && $handler[0] !== ''
+            && \is_string($handler[1]) && $handler[1] !== '';
     }
 
     /** Render the reference as `Controller::method`. */

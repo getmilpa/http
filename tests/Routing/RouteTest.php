@@ -17,7 +17,9 @@ namespace Milpa\Http\Tests\Routing;
 use Milpa\Http\HttpMethod;
 use Milpa\Http\Routing\HandlerReference;
 use Milpa\Http\Routing\Route;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Server\MiddlewareInterface;
 
 final class RouteTest extends TestCase
 {
@@ -81,6 +83,17 @@ final class RouteTest extends TestCase
         );
     }
 
+    public function testWriteVerbFactoriesUseTheSameHandlerPairAndOptionalName(): void
+    {
+        $pair = ['App\\Settings', 'apply'];
+        foreach (['put' => HttpMethod::PUT, 'patch' => HttpMethod::PATCH, 'delete' => HttpMethod::DELETE] as $factory => $method) {
+            $route = Route::{$factory}('/settings', $pair, 'settings.' . $factory);
+
+            self::assertEquals(new Route('/settings', $method, 'settings.' . $factory, [], HandlerReference::of($pair)), $route);
+            self::assertNull(Route::{$factory}('/settings', $pair)->name);
+        }
+    }
+
     public function testAVerbFactoryRouteIsUnnamedAndUngatedUnlessSaidSo(): void
     {
         $route = Route::post('/x', ['App\\Act', 'run']);
@@ -122,6 +135,64 @@ final class RouteTest extends TestCase
     public function testBehindWithNoRoutesIsAnEmptyList(): void
     {
         $this->assertSame([], Route::behind(['App\\Door']));
+    }
+
+    public function testConfiguredInstancesKeepTheirIdentityAcrossImmutableCopies(): void
+    {
+        $outer = $this->createStub(MiddlewareInterface::class);
+        $inner = $this->createStub(MiddlewareInterface::class);
+        $route = (new Route('/x', middleware: ['App\\Gate', $inner]))
+            ->withName('x')
+            ->withHandler(HandlerReference::action('App\\Act'));
+
+        [$copy] = Route::behind([$outer], $route);
+        self::assertSame([$outer, 'App\\Gate', $inner], $copy->middleware);
+        self::assertSame(['App\\Gate', $inner], $route->middleware);
+        self::assertSame([$outer], $copy->withMiddleware([$outer])->middleware);
+    }
+
+    public function testClassReferencesRemainLazyInAttributes(): void
+    {
+        $controller = new class () {
+            #[Route('/guarded', middleware: ['App\\DeferredGate'])]
+            public function handle(): void
+            {
+            }
+        };
+        $attribute = (new \ReflectionMethod($controller, 'handle'))->getAttributes(Route::class)[0];
+
+        self::assertSame(['App\\DeferredGate'], $attribute->newInstance()->middleware);
+    }
+
+    /** @return iterable<string, array{mixed}> */
+    public static function invalidMiddleware(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'blank' => [" \t"];
+        yield 'number' => [0];
+        yield 'null' => [null];
+        yield 'array' => [[]];
+        yield 'wrong object' => [new \stdClass()];
+    }
+
+    #[DataProvider('invalidMiddleware')]
+    public function testInvalidMiddlewareIsRefusedWhenDeclaringARoute(mixed $entry): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('middleware');
+        new Route('/guarded', middleware: [$entry]);
+    }
+
+    public function testAnInvalidGateCannotBeAddedToAnExistingRoute(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        Route::behind([false], new Route('/private'));
+    }
+
+    public function testBehindValidatesMiddlewareEvenWhenTheRouteListIsEmpty(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        Route::behind(['']);
     }
 
     public function testIsARepeatableMethodAttribute(): void
