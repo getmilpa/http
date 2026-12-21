@@ -38,6 +38,9 @@ final readonly class Route
         'destroy' => [HttpMethod::DELETE, '{id}'],
     ];
 
+    /** The normalized host template, or null to accept any valid host and hostless requests. */
+    public ?string $host;
+
     /** @var non-empty-list<HttpMethod> */
     public array $methods;
 
@@ -47,7 +50,7 @@ final readonly class Route
      * @param HttpMethod|non-empty-list<HttpMethod>                       $methods
      * @param list<class-string<MiddlewareInterface>|MiddlewareInterface> $middleware
      *
-     * @throws \InvalidArgumentException for an invalid middleware entry
+     * @throws \InvalidArgumentException for an invalid middleware entry, host pattern or placeholder collision
      */
     public function __construct(
         public string $path,
@@ -55,8 +58,10 @@ final readonly class Route
         public ?string $name = null,
         public array $middleware = [],
         public ?HandlerReference $handler = null,
+        ?string $host = null,
     ) {
         self::validateMiddleware($middleware);
+        $this->host = $host === null ? null : HostPattern::normalize($host, $path);
         $this->methods = \is_array($methods) ? $methods : [$methods];
     }
 
@@ -113,14 +118,21 @@ final readonly class Route
     /**
      * Copy the routes under a common path. Group middleware runs before each child's middleware.
      * A name prefix applies only to named routes and accepts an optional trailing dot.
+     * A host scopes the entire group, including placeholders introduced by the prefix.
+     * Omit it to keep each child's own host.
      *
      * @param array<array-key, self>                                      $routes
      * @param list<class-string<MiddlewareInterface>|MiddlewareInterface> $middleware
      *
      * @return list<self>
      */
-    public static function group(string $prefix, array $routes, array $middleware = [], ?string $namePrefix = null): array
-    {
+    public static function group(
+        string $prefix,
+        array $routes,
+        array $middleware = [],
+        ?string $namePrefix = null,
+        ?string $host = null,
+    ): array {
         self::validateMiddleware($middleware);
 
         return array_map(
@@ -130,9 +142,22 @@ final readonly class Route
                 self::prefixedName($namePrefix, $route->name),
                 [...$middleware, ...$route->middleware],
                 $route->handler,
+                $route->host,
             ),
-            array_values($routes),
+            HostPattern::scope($routes, $host),
         );
+    }
+
+    /**
+     * Scope a collection without changing names, paths or middleware order.
+     *
+     * @return list<self>
+     *
+     * @throws \InvalidArgumentException when an existing host differs or the scope is invalid
+     */
+    public static function forHost(string $host, self ...$routes): array
+    {
+        return array_map(HostPattern::binding($host), array_values($routes));
     }
 
     /**
@@ -145,16 +170,22 @@ final readonly class Route
      *
      * @return list<self>
      *
-     * @throws \InvalidArgumentException for an empty path or controller, an unknown action or invalid middleware
+     * @throws \InvalidArgumentException for an empty path or controller, an unknown action, invalid middleware or an invalid host
      */
-    public static function crud(string $prefix, string $controller, array $middleware = [], ?string $namePrefix = null, ?array $only = null): array
-    {
+    public static function crud(
+        string $prefix,
+        string $controller,
+        array $middleware = [],
+        ?string $namePrefix = null,
+        ?array $only = null,
+        ?string $host = null,
+    ): array {
         if (trim($prefix) === '' || trim($controller) === '') {
             throw new \InvalidArgumentException('A CRUD route requires a non-empty prefix and controller.');
         }
         self::validateMiddleware($middleware);
 
-        return array_map(
+        $actions = array_map(
             static fn (string $action): self => new self(
                 self::joinPath($prefix, self::CRUD[$action][1]),
                 self::CRUD[$action][0],
@@ -164,6 +195,8 @@ final readonly class Route
             ),
             $only === null ? array_keys(self::CRUD) : self::selectActions($only),
         );
+
+        return HostPattern::scope($actions, $host);
     }
 
     /**
@@ -221,7 +254,7 @@ final readonly class Route
      */
     public function withMiddleware(array $middleware): self
     {
-        return new self($this->path, $this->methods, $this->name, $middleware, $this->handler);
+        return new self($this->path, $this->methods, $this->name, $middleware, $this->handler, $this->host);
     }
 
     /**
@@ -240,13 +273,19 @@ final readonly class Route
     /** Bind the handler discovered by attribute reflection, returning a new instance. */
     public function withHandler(HandlerReference $handler): self
     {
-        return new self($this->path, $this->methods, $this->name, $this->middleware, $handler);
+        return new self($this->path, $this->methods, $this->name, $this->middleware, $handler, $this->host);
+    }
+
+    /** Explicitly replace a host on a copy, or remove the restriction with null. */
+    public function withHost(?string $host): self
+    {
+        return new self($this->path, $this->methods, $this->name, $this->middleware, $this->handler, $host);
     }
 
     /** Return a copy carrying the given route name. */
     public function withName(string $name): self
     {
-        return new self($this->path, $this->methods, $name, $this->middleware, $this->handler);
+        return new self($this->path, $this->methods, $name, $this->middleware, $this->handler, $this->host);
     }
 
     /** Whether this route accepts the given HTTP method. */

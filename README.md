@@ -31,7 +31,7 @@ composer require milpa/http
 
 - **`HttpMethod`** — a typed verb enum (`isSafe()`, `isIdempotent()`). No `'GET|POST'` strings.
 - **`Route`** — one immutable value that is *also* the `#[Route]` attribute you put on a
-  handler. The declaration and the match share the path, verbs, name and per-route middleware.
+  handler. The declaration and the match share the host, path, verbs, name and per-route middleware.
 - **`RouterInterface`** — `match(ServerRequestInterface): RouteResult`. A pure function: it
   never throws for a miss and never builds a response. A 404 or 405 is an expected result.
 - **`RouteResult`** — the typed, never-null outcome (`MATCHED` / `NOT_FOUND` /
@@ -115,6 +115,67 @@ declares none. Unknown actions and blank prefixes or controllers throw
 | `update` | PUT | `/users/{id}` |
 | `patch` | PATCH | `/users/{id}` |
 | `destroy` | DELETE | `/users/{id}` |
+
+## Sites sharing a path
+
+Give each publication its own name prefix. Register literal panel routes before the
+wildcard. Keep `admin` reserved in the site catalogue and reject unknown tenants
+before reading content. Editor permissions are a separate check.
+
+```php
+use Milpa\Http\Routing\Route;
+use Milpa\Http\Routing\Router;
+use Milpa\Http\Routing\UrlGenerator;
+use Milpa\Http\Routing\UrlReferenceType;
+
+$posts = [
+    Route::get('/', [Blog::class, 'home'], 'home'),
+    Route::get('/posts/{slug}', [Blog::class, 'show'], 'post'),
+    Route::get('/feed.xml', [Blog::class, 'feed'], 'feed'),
+];
+$router = new Router(
+    ...Route::forHost('admin.blogs.example',
+        Route::get('/', [Panel::class, 'home'], 'panel.home'),
+        Route::post('/admin/posts', [Panel::class, 'save'], 'panel.save'),
+    ),
+    ...Route::group('/', $posts, namePrefix: 'client', host: 'editorial.cliente.test'),
+    ...Route::group('/', $posts, namePrefix: 'blog', host: '{site}.blogs.example'),
+);
+$urls = new UrlGenerator($router);
+$values = ['site' => 'TECH', 'slug' => 'one', 'page' => 2];
+
+$urls->generate('blog.post', ['slug' => 'one']);                // /posts/one
+$urls->generate('blog.post', $values);                         // /posts/one?page=2
+$urls->generate('blog.post', $values, UrlReferenceType::NETWORK_PATH);
+// //tech.blogs.example/posts/one?page=2
+```
+
+The constructor (also `#[Route]`), `group()` and `crud()` accept `host:` as the
+last optional argument. `forHost()` keeps paths verbatim. Both grouping forms
+reject a conflicting child host. Use `withHost()` for an explicit replacement
+or `withHost(null)` for a global copy. Other copies keep their scope.
+
+Use ASCII DNS labels of 1–63 letters, digits or internal hyphens. A whole label
+can be a field like `{site}`. Its case-sensitive name starts with an ASCII letter
+or underscore, followed by letters, digits or underscores. Repeated host fields
+and collisions with path fields are declaration errors. Host literals and captured
+values are lowercase. In the example the article handler receives `site` and `slug`
+together in `RouteResult::$parameters`.
+
+The router checks a single `Host` against the URI host when both are present.
+It removes valid decimal ports (1–65535). A malformed, repeated or conflicting
+authority returns 404 even on global routes. Relative requests without a host
+and valid bracketed IPv6 addresses can reach global routes. The adapter must
+preserve duplicate values. Proxy trust belongs in explicit middleware. The
+router ignores `Forwarded` and `X-Forwarded-Host`. Only entries matching both
+host and path contribute verbs to a 405.
+
+`ABSOLUTE_PATH` reserves host keys, even a partial set, without requiring,
+validating or copying them into the query. `NETWORK_PATH` needs a declared
+host and one valid DNS label per host field. A missing host or invalid label
+raises `InvalidArgumentException`. Missing fields are reported together in
+`MissingRouteParametersException`. Keep control of every allowed destination
+in the application. Neither reference type reads the current request.
 
 ## Matching requests
 

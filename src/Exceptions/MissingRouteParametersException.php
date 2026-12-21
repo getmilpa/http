@@ -16,7 +16,7 @@ namespace Milpa\Http\Exceptions;
 
 /**
  * Thrown by {@see \Milpa\Http\Routing\UrlGeneratorInterface::generate()} when a route's
- * required path parameters were not all supplied.
+ * required host or path parameters were not all supplied.
  */
 final class MissingRouteParametersException extends \InvalidArgumentException implements RoutingExceptionInterface
 {

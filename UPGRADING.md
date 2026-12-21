@@ -1,5 +1,21 @@
 # Upgrading
 
+## After 0.6.0 — optional host patterns
+
+Existing constructor, `group()` and `crud()` arguments retain their positions.
+The new final `host:` argument defaults to `null`. The 0.3.0 removal below
+explains why the former positional slot remains unavailable. Use `withHost()`
+or `forHost()` on existing routes. Host fields share the parameter map with
+path fields and are reserved in reverse routing.
+
+Add `UrlReferenceType::NETWORK_PATH` to exhaustive matches on the enum.
+The default remains `ABSOLUTE_PATH`. Network references require an explicit
+host declaration. See [Sites sharing a path](README.md#sites-sharing-a-path).
+
+Adapters must pass one well-formed Host value consistent with the URI, or
+omit it. Invalid or duplicate Host headers now fail closed on every route.
+A hostless relative PSR-7 request still matches global routes.
+
 ## 0.3.0 — three `Route` fields the matcher never read are gone
 
 `Route::$host`, `Route::$priority` and `Route::$defaults` were **removed** from the value object and its

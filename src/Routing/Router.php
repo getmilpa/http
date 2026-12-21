@@ -19,13 +19,13 @@ use Psr\Http\Message\ServerRequestInterface;
 
 /**
  * The family's reference {@see RouterInterface} implementation: exact path segments plus
- * single-segment `{placeholder}` parameters. Never throws, never returns null — a
+ * single-segment `{placeholder}` parameters and optional DNS label patterns. A
  * {@see RouteResult} always carries the outcome, exactly as the contract demands.
  *
  * A trailing slash is normalized away before matching (`/posts/` and `/posts` are the same
  * route), and the root path always matches as `/`. Route order matters for the `Allow`
- * header on a method miss: every route whose path matches the request, regardless of
- * method, contributes its verbs to the eventual {@see MatchStatus::METHOD_NOT_ALLOWED}
+ * header on a method miss. Every matching host and path contributes its verbs
+ * to the eventual {@see MatchStatus::METHOD_NOT_ALLOWED}
  * result.
  */
 final class Router implements RouterInterface
@@ -61,12 +61,16 @@ final class Router implements RouterInterface
      */
     public function match(ServerRequestInterface $request): RouteResult
     {
+        $labels = HostPattern::fromRequest($request);
+        if ($labels === null) {
+            return RouteResult::notFound();
+        }
         $parts = explode('/', trim(rtrim($request->getUri()->getPath(), '/') ?: '/', '/'));
         $method = HttpMethod::tryFrom(strtoupper($request->getMethod()));
         $allowedElsewhere = [];
 
         foreach ($this->routes as $route) {
-            $result = $this->matchRoute($route, $parts, $method);
+            $result = $this->matchRoute($route, $labels, $parts, $method);
             if ($result->isMatched()) {
                 return $result;
             }
@@ -81,24 +85,26 @@ final class Router implements RouterInterface
     /**
      * Resolve one entry independently. Only a method miss contributes to Allow.
      *
+     * @param list<string> $labels
      * @param list<string> $parts
      */
-    private function matchRoute(Route $route, array $parts, ?HttpMethod $method): RouteResult
+    private function matchRoute(Route $route, array $labels, array $parts, ?HttpMethod $method): RouteResult
     {
-        $params = $this->pathParams(explode('/', trim($route->path, '/')), $parts);
+        $host = $route->host === null ? [] : $this->captures(explode('.', $route->host), $labels);
+        $params = $this->captures(explode('/', trim($route->path, '/')), $parts);
 
         return match (true) {
-            $params === null => RouteResult::notFound(),
-            $method !== null && $route->allows($method) => RouteResult::matched($route, $params),
+            $host === null || $params === null => RouteResult::notFound(),
+            $method !== null && $route->allows($method) => RouteResult::matched($route, $host + $params),
             default => RouteResult::methodNotAllowed($route->methods),
         };
     }
 
     /**
-     * Matches a route pattern against a path segment-by-segment, extracting
+     * Matches path segments or host labels at their original positions, extracting
      * `{placeholder}` values along the way.
      *
-     * Compare literal segments at their original positions. The keys on the
+     * Both grammars use whole fields. The keys on the
      * captures preserve their order, including a repeated placeholder name.
      *
      * @param list<string> $pattern
@@ -106,7 +112,7 @@ final class Router implements RouterInterface
      *
      * @return array<string, string>|null the extracted parameters on a match
      */
-    private function pathParams(array $pattern, array $parts): ?array
+    private function captures(array $pattern, array $parts): ?array
     {
         $fields = preg_grep('/^\{\w+\}$/', $pattern) ?: [];
         if (\count($pattern) !== \count($parts) || array_diff_assoc(array_diff_key($pattern, $fields), $parts) !== []) {

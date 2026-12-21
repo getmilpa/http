@@ -19,7 +19,7 @@ use Milpa\Http\HttpMethod;
 /**
  * The immutable, never-null outcome of {@see RouterInterface::match()} — and the only value
  * routing injects into the request. A success carries the matched {@see Route} plus the
- * extracted path arguments; a method failure carries the verbs the path does allow (for the
+ * extracted host and path arguments; a method failure carries the verbs the path does allow (for the
  * `Allow` header); a miss carries nothing. Built only through the three named constructors,
  * so illegal states (a match with no route, a 405 with no verbs) are unrepresentable.
  */
@@ -29,8 +29,8 @@ final readonly class RouteResult
     public const string ATTRIBUTE = self::class;
 
     /**
-     * @param array<string, string> $parameters     extracted path params (MATCHED only)
-     * @param list<HttpMethod>      $allowedMethods verbs the path allows (METHOD_NOT_ALLOWED only)
+     * @param array<string, string> $parameters     extracted host and path params (MATCHED only)
+     * @param list<HttpMethod>      $allowedMethods verbs the matching host and path allow (METHOD_NOT_ALLOWED only)
      */
     private function __construct(
         public MatchStatus $status,
@@ -41,7 +41,7 @@ final readonly class RouteResult
     }
 
     /**
-     * A successful match: the route and its extracted path arguments.
+     * A successful match: the route and its extracted host and path arguments.
      *
      * @param array<string, string> $parameters
      */
@@ -50,14 +50,14 @@ final readonly class RouteResult
         return new self(MatchStatus::MATCHED, $route, $parameters, []);
     }
 
-    /** No route matched the path (→ 404). */
+    /** No route matched this host and path (→ 404). */
     public static function notFound(): self
     {
         return new self(MatchStatus::NOT_FOUND, null, [], []);
     }
 
     /**
-     * The path matched but the method did not (→ 405); carries the allowed verbs.
+     * The host and path matched but the method did not (→ 405); carries the allowed verbs.
      *
      * @param non-empty-list<HttpMethod> $allowedMethods
      */
@@ -72,7 +72,7 @@ final readonly class RouteResult
         return $this->status === MatchStatus::MATCHED;
     }
 
-    /** Read a single extracted path parameter, or the default when it is absent. */
+    /** Read a single extracted host or path parameter, or the default when it is absent. */
     public function parameter(string $name, ?string $default = null): ?string
     {
         return $this->parameters[$name] ?? $default;
