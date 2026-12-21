@@ -28,6 +28,27 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(Router::class)]
 final class UrlGeneratorTest extends TestCase
 {
+    public function testTheFirstNamedRouteWinsIncludingZeroAndRepeatedPathFields(): void
+    {
+        $urls = new UrlGenerator(new Router(
+            new Route('/draft', name: ''),
+            new Route('/posts/{id}/rev-{id}', name: '0'),
+            new Route('/other', name: '0'),
+        ));
+        self::assertSame('/posts/a%2Fb/rev-a%2Fb?q=x+y', $urls->generate('0', ['q' => 'x y', 'id' => 'a/b']));
+
+        $this->expectException(RouteNotFoundException::class);
+        $urls->generate('');
+    }
+
+    public function testMissingFieldsAreReportedInTemplateOrderWithRepetitions(): void
+    {
+        $urls = new UrlGenerator(new Router(new Route('/{slug}/{id}/{slug}', name: 'post')));
+        $this->expectException(MissingRouteParametersException::class);
+        $this->expectExceptionMessage('Route "post" is missing required parameter(s): slug, id, slug.');
+        $urls->generate('post');
+    }
+
     public function testItBuildsThePathOfANamedRoute(): void
     {
         self::assertSame('/posts', $this->generator()->generate('posts.index'));

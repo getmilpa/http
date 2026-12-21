@@ -18,25 +18,21 @@ use Milpa\Http\Exceptions\MissingRouteParametersException;
 use Milpa\Http\Exceptions\RouteNotFoundException;
 
 /**
- * Reverse routing over the table the router already holds: a route's NAME and its parameters in, its
- * path out.
+ * Resolve a named route against the router's own table to produce an absolute path
+ * or a network reference.
  *
  * Until this existed, `UrlGeneratorInterface` had zero implementations and every URL in the framework
  * was a string literal — so a path could be changed in its route declaration and left stale in the
  * three other places that named it, with nothing to notice (greenhouse decisions/0215, F4).
  *
- * ── WHY ONLY `ABSOLUTE_PATH` ────────────────────────────────────────────────────────────────────
+ * The default absolute path works for every route. Host fields are optional there.
+ * They belong to the route even when omitted from the result, so supplying a site
+ * identifier never sends it to the query string.
  *
- * {@see UrlReferenceType} declared four kinds of reference. Three of them — an absolute URL, a
- * network path, a relative path — need a REQUEST CONTEXT: a scheme, a host, a base path, the path
- * being rendered from. **Nothing in this framework holds any of that**: measured across the routing,
- * runtime and web packages, there are zero occurrences of a base path, a `SCRIPT_NAME`, a request
- * context or an `app.url` config key, and the skeleton mounts at `/`.
- *
- * So those three cases were REMOVED rather than stubbed or thrown from. A declaration a reader can
- * set and nothing obeys is worse than an absent feature, because it looks like a feature — the same
- * rule that took `Route::$host` out of this package. Whoever needs an absolute URL proposes it WITH
- * the request context that renders it.
+ * A network path needs a declared host and all of its fields. The declaration
+ * supplies the authority independently of the request that rendered the link.
+ * A slash always separates the resolved host from the path, even for a route
+ * registered with a relative path (greenhouse decisions/0663).
  *
  * ── SURPLUS PARAMETERS BECOME A QUERY STRING ────────────────────────────────────────────────────
  *
@@ -58,14 +54,11 @@ final class UrlGenerator implements UrlGeneratorInterface
      */
     public function __construct(Router $router)
     {
-        $byName = [];
-        foreach ($router->routes() as $route) {
-            if ($route->name !== null && $route->name !== '') {
-                $byName[$route->name] ??= $route;
-            }
-        }
-
-        $this->byName = $byName;
+        // array_column keeps the last occurrence. Reverse once so registration order wins.
+        $this->byName = array_column(array_reverse(array_filter(
+            $router->routes(),
+            static fn (Route $route): bool => $route->name !== null && $route->name !== '',
+        )), null, 'name');
     }
 
     /**
@@ -74,37 +67,32 @@ final class UrlGenerator implements UrlGeneratorInterface
      * @param array<string, string|int> $parameters
      *
      * @throws RouteNotFoundException          when no route is registered under `$name`
-     * @throws MissingRouteParametersException when a path parameter has no value
+     * @throws MissingRouteParametersException when a required path or host parameter has no value
+     * @throws \InvalidArgumentException       when a network reference lacks a host or uses a malformed label
      */
     public function generate(string $name, array $parameters = [], UrlReferenceType $referenceType = UrlReferenceType::ABSOLUTE_PATH): string
     {
         $route = $this->byName[$name] ?? throw RouteNotFoundException::forName($name);
 
-        $missing = [];
-        $used = [];
-        $path = preg_replace_callback(
-            '/\{(\w+)\}/',
-            static function (array $match) use ($parameters, &$missing, &$used): string {
-                $key = $match[1];
-                if (!\array_key_exists($key, $parameters)) {
-                    $missing[] = $key;
-
-                    return $match[0];
-                }
-
-                $used[$key] = true;
-
-                return rawurlencode((string) $parameters[$key]);
-            },
-            $route->path,
-        );
-
+        $network = $referenceType === UrlReferenceType::NETWORK_PATH;
+        $host = $route->host ?? ($network ? throw new \InvalidArgumentException('A network path requires a route host.') : '');
+        $labels = HostPattern::fields($host);
+        $fields = HostPattern::fields($route->path);
+        $missing = array_values(array_diff($network ? [...$labels, ...$fields] : $fields, array_keys($parameters)));
         if ($missing !== []) {
             throw MissingRouteParametersException::forRoute($name, $missing);
         }
 
-        $query = array_diff_key($parameters, $used);
+        $path = preg_replace_callback(
+            '/\{(\w+)\}/',
+            static fn (array $match): string => rawurlencode((string) $parameters[$match[1]]),
+            $route->path,
+        );
+        $query = array_diff_key($parameters, array_flip([...$labels, ...$fields]));
+        $url = $network
+            ? '//' . HostPattern::render($host, $parameters) . '/' . ltrim((string) $path, '/')
+            : (string) $path;
 
-        return $query === [] ? (string) $path : $path . '?' . http_build_query($query);
+        return $query === [] ? $url : $url . '?' . http_build_query($query);
     }
 }

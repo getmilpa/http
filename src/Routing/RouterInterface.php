@@ -27,8 +27,9 @@ use Psr\Http\Message\ServerRequestInterface;
 interface RouterInterface
 {
     /**
-     * Resolve the request to a typed result — always MATCHED, NOT_FOUND or
-     * METHOD_NOT_ALLOWED, never null.
+     * Resolve the request to a typed result. Only matching hosts and paths can
+     * contribute allowed methods. The result is always MATCHED, NOT_FOUND or
+     * METHOD_NOT_ALLOWED.
      */
     public function match(ServerRequestInterface $request): RouteResult;
 }

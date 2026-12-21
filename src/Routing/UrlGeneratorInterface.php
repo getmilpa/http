@@ -27,11 +27,12 @@ interface UrlGeneratorInterface
     /**
      * Build the URL for a named route.
      *
-     * @param array<string, string|int> $parameters    path-param values (surplus values become query string)
+     * @param array<string, string|int> $parameters    path and host fields (surplus values become query string)
      * @param UrlReferenceType          $referenceType how the reference is rendered
      *
      * @throws RouteNotFoundException          when no route is registered under $name
-     * @throws MissingRouteParametersException when a required path parameter is not supplied
+     * @throws MissingRouteParametersException when a required path or host field is missing
+     * @throws \InvalidArgumentException       when a network path lacks a declared host or a host value is invalid
      */
     public function generate(string $name, array $parameters = [], UrlReferenceType $referenceType = UrlReferenceType::ABSOLUTE_PATH): string;
 }
