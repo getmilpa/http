@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/getmilpa/http/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Features
+
+* **routing:** match host patterns and generate network paths ([#35](https://github.com/getmilpa/http/issues/35)) ([9723285](https://github.com/getmilpa/http/commit/9723285e6a8532ec8fdeb2de37b00845da8a1f6b))
+
 ## [0.6.0](https://github.com/getmilpa/http/compare/v0.5.0...v0.6.0) (2026-12-17)
 
 ### Features
