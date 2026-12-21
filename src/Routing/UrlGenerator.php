@@ -58,14 +58,11 @@ final class UrlGenerator implements UrlGeneratorInterface
      */
     public function __construct(Router $router)
     {
-        $byName = [];
-        foreach ($router->routes() as $route) {
-            if ($route->name !== null && $route->name !== '') {
-                $byName[$route->name] ??= $route;
-            }
-        }
-
-        $this->byName = $byName;
+        // array_column keeps the last occurrence. Reverse once so registration order wins.
+        $this->byName = array_column(array_reverse(array_filter(
+            $router->routes(),
+            static fn (Route $route): bool => $route->name !== null && $route->name !== '',
+        )), null, 'name');
     }
 
     /**
@@ -80,30 +77,18 @@ final class UrlGenerator implements UrlGeneratorInterface
     {
         $route = $this->byName[$name] ?? throw RouteNotFoundException::forName($name);
 
-        $missing = [];
-        $used = [];
-        $path = preg_replace_callback(
-            '/\{(\w+)\}/',
-            static function (array $match) use ($parameters, &$missing, &$used): string {
-                $key = $match[1];
-                if (!\array_key_exists($key, $parameters)) {
-                    $missing[] = $key;
-
-                    return $match[0];
-                }
-
-                $used[$key] = true;
-
-                return rawurlencode((string) $parameters[$key]);
-            },
-            $route->path,
-        );
-
+        preg_match_all('/\{(\w+)\}/', $route->path, $fields);
+        $missing = array_values(array_diff($fields[1], array_keys($parameters)));
         if ($missing !== []) {
             throw MissingRouteParametersException::forRoute($name, $missing);
         }
 
-        $query = array_diff_key($parameters, $used);
+        $path = preg_replace_callback(
+            '/\{(\w+)\}/',
+            static fn (array $match): string => rawurlencode((string) $parameters[$match[1]]),
+            $route->path,
+        );
+        $query = array_diff_key($parameters, array_flip($fields[1]));
 
         return $query === [] ? (string) $path : $path . '?' . http_build_query($query);
     }

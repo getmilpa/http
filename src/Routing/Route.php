@@ -114,7 +114,7 @@ final readonly class Route
      * Copy the routes under a common path. Group middleware runs before each child's middleware.
      * A name prefix applies only to named routes and accepts an optional trailing dot.
      *
-     * @param list<self>                                                  $routes
+     * @param array<array-key, self>                                      $routes
      * @param list<class-string<MiddlewareInterface>|MiddlewareInterface> $middleware
      *
      * @return list<self>
@@ -122,18 +122,17 @@ final readonly class Route
     public static function group(string $prefix, array $routes, array $middleware = [], ?string $namePrefix = null): array
     {
         self::validateMiddleware($middleware);
-        $group = [];
-        foreach ($routes as $route) {
-            $group[] = new self(
+
+        return array_map(
+            static fn (self $route): self => new self(
                 self::joinPath($prefix, $route->path),
                 $route->methods,
                 self::prefixedName($namePrefix, $route->name),
                 [...$middleware, ...$route->middleware],
                 $route->handler,
-            );
-        }
-
-        return $group;
+            ),
+            array_values($routes),
+        );
     }
 
     /**
@@ -154,19 +153,17 @@ final readonly class Route
             throw new \InvalidArgumentException('A CRUD route requires a non-empty prefix and controller.');
         }
         self::validateMiddleware($middleware);
-        $actions = $only === null ? self::CRUD : self::selectActions($only);
-        $routes = [];
-        foreach ($actions as $action => [$method, $path]) {
-            $routes[] = new self(
-                self::joinPath($prefix, $path),
-                $method,
+
+        return array_map(
+            static fn (string $action): self => new self(
+                self::joinPath($prefix, self::CRUD[$action][1]),
+                self::CRUD[$action][0],
                 $namePrefix === null ? null : self::prefixedName($namePrefix, $action),
                 $middleware,
                 HandlerReference::of([$controller, $action]),
-            );
-        }
-
-        return $routes;
+            ),
+            $only === null ? array_keys(self::CRUD) : self::selectActions($only),
+        );
     }
 
     /**
@@ -174,27 +171,24 @@ final readonly class Route
      *
      * @param array<mixed> $only
      *
-     * @return array<string, array{HttpMethod, string}>
+     * @return list<string> unique actions in canonical REST order
      */
     private static function selectActions(array $only): array
     {
-        $selected = [];
-        foreach ($only as $action) {
-            if (!\is_string($action) || !isset(self::CRUD[$action])) {
-                throw new \InvalidArgumentException('Unknown CRUD action. Choose from ' . implode(', ', array_keys(self::CRUD)) . '.');
-            }
-            $selected[$action] = true;
+        if (array_filter($only, static fn (mixed $key): bool => !\is_string($key) || !isset(self::CRUD[$key])) !== []) {
+            throw new \InvalidArgumentException('Unknown CRUD action. Choose from ' . implode(', ', array_keys(self::CRUD)) . '.');
         }
 
-        return array_intersect_key(self::CRUD, $selected);
+        return array_values(array_intersect(array_keys(self::CRUD), $only));
     }
 
     /** Keep literal segments such as `0` while dropping empty segments. */
     private static function joinPath(string $prefix, string $path): string
     {
-        $segments = explode('/', $prefix . '/' . $path);
-
-        return '/' . implode('/', array_filter($segments, static fn (string $part): bool => $part !== ''));
+        return '/' . implode('/', array_filter(
+            explode('/', $prefix . '/' . $path),
+            static fn (string $part): bool => $part !== '',
+        ));
     }
 
     /** Preserve unnamed routes and join named segments with one dot. */
@@ -237,10 +231,9 @@ final readonly class Route
      */
     private static function validateMiddleware(array $middleware): void
     {
-        foreach ($middleware as $entry) {
-            if (!$entry instanceof MiddlewareInterface && (!\is_string($entry) || trim($entry) === '')) {
-                throw new \InvalidArgumentException('Route middleware must be a non-empty class name or a PSR-15 middleware instance.');
-            }
+        if (array_filter($middleware, static fn (mixed $entry): bool => !$entry instanceof MiddlewareInterface
+            && (!\is_string($entry) || trim($entry) === '')) !== []) {
+            throw new \InvalidArgumentException('Route middleware must be a non-empty class name or a PSR-15 middleware instance.');
         }
     }
 

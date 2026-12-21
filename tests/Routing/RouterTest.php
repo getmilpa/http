@@ -24,6 +24,28 @@ use PHPUnit\Framework\TestCase;
 
 final class RouterTest extends TestCase
 {
+    public function testOnlyMatchingPathsContributeInRegistrationOrderIncludingRepeatedVerbs(): void
+    {
+        $last = new Route('/posts/{slug}', [HttpMethod::POST, HttpMethod::GET]);
+        $router = new Router(
+            new Route('/elsewhere', HttpMethod::PUT),
+            new Route('/posts/today'),
+            $last,
+        );
+
+        $result = $router->match(new ServerRequest('CUSTOM', '/posts/today/'));
+        self::assertSame(MatchStatus::METHOD_NOT_ALLOWED, $result->status);
+        self::assertSame([HttpMethod::GET, HttpMethod::POST, HttpMethod::GET], $result->allowedMethods);
+        self::assertSame($last, $router->match(new ServerRequest('POST', '/posts/today'))->route);
+    }
+
+    public function testPathCaptureRetainsEmptySegmentsAndTheLastValueOfARepeatedName(): void
+    {
+        $router = new Router(new Route('/{a}/{b}/{a}'));
+        self::assertSame(['a' => '0', 'b' => ''], $router->match(new ServerRequest('GET', '/old//0'))->parameters);
+        self::assertSame(MatchStatus::NOT_FOUND, $router->match(new ServerRequest('GET', '/old/0'))->status);
+    }
+
     public function testMatchesAnExactSegment(): void
     {
         $route = new Route('/ping', HttpMethod::GET, handler: HandlerReference::action(self::class));
