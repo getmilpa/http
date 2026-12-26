@@ -19,7 +19,7 @@
 
 `milpa/http` provides a route matcher, a URL generator and an immutable route declaration.
 It uses PSR-7 messages, PSR-15 middleware and a PSR-17 factory for JSON responses.
-The host runtime dispatches the matched controller and runs middleware.
+Use `MicroApp` for direct PSR-15 dispatch or embed the router in a host runtime.
 
 ## Install
 
@@ -44,6 +44,39 @@ Use `$creator->fromArrays($server, $headers, cookie: $cookies, get: $query, body
 to exercise the same path with explicit input. The adapter removes the initial Host
 derived from the URI before appending the server headers. Duplicate Host values
 reach the router unchanged and result in a 404.
+
+## Small PSR-15 applications
+
+Create the application once. Register global middleware in the order it should
+receive the request. For example, with the optional `middlewares/trailing-slash`
+package and the request factory above, the following application accepts
+`GET /books/42`.
+
+```php
+use Middlewares\TrailingSlash;
+use Milpa\Http\JsonResponse;
+use Milpa\Http\MicroApp;
+use Milpa\Http\Routing\RouteResult;
+use Psr\Http\Message\ServerRequestInterface;
+
+$app = new MicroApp($psr17);
+$app->use(new TrailingSlash());
+$app->get('/books/{id}', static fn (ServerRequestInterface $request, RouteResult $match) =>
+    JsonResponse::of($psr17, ['id' => $match->parameter('id')]));
+$response = $app->handle($request);
+```
+
+Global middleware can change the URI before matching or return a response
+immediately. Pass one middleware instance or a list as the third argument to
+`get`, `post`, `put`, `patch` or `delete` to wrap a single route. A PSR-15
+request handler can replace the callback. Both the handler and route middleware
+can read the match with `$request->getAttribute(RouteResult::ATTRIBUTE)`.
+
+Use `$app->route(['GET', 'HEAD'], '/health', $handler, name: 'health')` for
+multiple verbs. The app returns 404 for a missing route and 405 with `Allow`
+for a method mismatch. `$app->router()` returns the current immutable router.
+A router supplied at construction retains priority. Its controller references
+can name static actions or classes with a zero-argument constructor.
 
 ## What it is
 
@@ -235,7 +268,7 @@ return JsonResponse::of($factory, ['path' => '/café/42'], 201, [
 
 | Namespace | What it provides |
 |-----------|------------------|
-| `Milpa\Http` | `HttpMethod`, `JsonResponse` |
+| `Milpa\Http` | `HttpMethod`, `JsonResponse`, `MicroApp` |
 | `Milpa\Http\Server` | `IncomingRequestFactory` |
 | `Milpa\Http\Routing` | `Route` (+ `#[Route]` attribute), `RouteResult`, `MatchStatus`, `HandlerReference`, `RouterInterface`, `Router`, `HandlerResolverInterface`, `MiddlewareResolverInterface`, `UrlGeneratorInterface`, `UrlGenerator`, `UrlReferenceType` |
 | `Milpa\Http\Exceptions` | `RoutingExceptionInterface` (marker) + `RouteNotFoundException`, `MissingRouteParametersException` (reverse-routing only) |
