@@ -27,6 +27,24 @@ The host runtime dispatches the matched controller and runs middleware.
 composer require milpa/http
 ```
 
+## Incoming requests
+
+Install `nyholm/psr7` and `nyholm/psr7-server` to read PHP globals using the optional Nyholm adapter.
+
+```php
+use Milpa\Http\Server\IncomingRequestFactory;
+use Nyholm\Psr7\Factory\Psr17Factory;
+
+$psr17 = new Psr17Factory();
+$creator = IncomingRequestFactory::creator($psr17);
+$request = $creator->fromGlobals();
+```
+
+Use `$creator->fromArrays($server, $headers, cookie: $cookies, get: $query, body: $body)`
+to exercise the same path with explicit input. The adapter removes the initial Host
+derived from the URI before appending the server headers. Duplicate Host values
+reach the router unchanged and result in a 404.
+
 ## What it is
 
 - **`HttpMethod`** — a typed verb enum (`isSafe()`, `isIdempotent()`). No `'GET|POST'` strings.
@@ -218,6 +236,7 @@ return JsonResponse::of($factory, ['path' => '/café/42'], 201, [
 | Namespace | What it provides |
 |-----------|------------------|
 | `Milpa\Http` | `HttpMethod`, `JsonResponse` |
+| `Milpa\Http\Server` | `IncomingRequestFactory` |
 | `Milpa\Http\Routing` | `Route` (+ `#[Route]` attribute), `RouteResult`, `MatchStatus`, `HandlerReference`, `RouterInterface`, `Router`, `HandlerResolverInterface`, `MiddlewareResolverInterface`, `UrlGeneratorInterface`, `UrlGenerator`, `UrlReferenceType` |
 | `Milpa\Http\Exceptions` | `RoutingExceptionInterface` (marker) + `RouteNotFoundException`, `MissingRouteParametersException` (reverse-routing only) |
 
