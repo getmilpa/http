@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/getmilpa/http/compare/v0.8.0...v0.8.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* preserve incoming host validation across PSR-7 URI rewrites ([9c15f95](https://github.com/getmilpa/http/commit/9c15f9540fe9dd5ced0e41fbcef4e7adcad04a8b))
+
 ## [0.8.0](https://github.com/getmilpa/http/compare/v0.7.0...v0.8.0) (2026-12-26)
 
 
