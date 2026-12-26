@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/getmilpa/http/compare/v0.7.0...v0.8.0) (2026-12-26)
+
+
+### Features
+
+* build incoming requests without duplicating the host header ([e5bb58b](https://github.com/getmilpa/http/commit/e5bb58b5850db20226ae027c26e9fc46782246b4))
+* dispatch small PSR-15 applications through the existing router ([bd6a525](https://github.com/getmilpa/http/commit/bd6a525162cc1caef635cfe7c8afabcee98d6f09))
+
 ## [0.7.0](https://github.com/getmilpa/http/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
