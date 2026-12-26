@@ -43,7 +43,8 @@ $request = $creator->fromGlobals();
 Use `$creator->fromArrays($server, $headers, cookie: $cookies, get: $query, body: $body)`
 to exercise the same path with explicit input. The adapter removes the initial Host
 derived from the URI before appending the server headers. Duplicate Host values
-reach the router unchanged and result in a 404.
+remain visible on the incoming request. Routing returns 404 even when a path
+rewrite replaces a duplicated or inconsistent Host with the URI host.
 
 ## Small PSR-15 applications
 

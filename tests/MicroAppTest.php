@@ -20,6 +20,7 @@ use Milpa\Http\Routing\HandlerReference;
 use Milpa\Http\Routing\Route;
 use Milpa\Http\Routing\RouteResult;
 use Milpa\Http\Routing\Router;
+use Milpa\Http\Server\IncomingRequestFactory;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
 use Nyholm\Psr7\ServerRequest;
@@ -133,6 +134,32 @@ final class MicroAppTest extends TestCase
         $input = new ServerRequest('GET', 'https://app.example/books/?lang=en');
         self::assertSame('https://app.example/books?lang=en', (string) $this->app->handle($input)->getBody());
         self::assertSame('/books/', $input->getUri()->getPath());
+    }
+
+    /** @param list<string> $hosts */
+    #[TestWith(['GET', ['app.example', 'app.example']])]
+    #[TestWith(['GET', ['other.example']])]
+    #[TestWith(['DELETE', ['app.example', 'app.example']])]
+    public function testRewritingOnlyThePathCannotHideAnInvalidIncomingHost(string $method, array $hosts): void
+    {
+        $input = IncomingRequestFactory::creator(new Psr17Factory())->fromArrays(
+            ['REQUEST_METHOD' => $method, 'REQUEST_URI' => '/books/', 'HTTP_HOST' => 'app.example'],
+            ['Host' => $hosts],
+        );
+        $this->app->use(new CallbackLayer(static function (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface {
+            // PSR-7 withUri() replaces Host by default, even when only the path changes.
+            $rewritten = $request->withUri($request->getUri()->withPath('/books'));
+            self::assertSame(['app.example'], $rewritten->getHeader('Host'));
+
+            return $next->handle($rewritten)->withHeader('Visited', 'yes');
+        }));
+        $this->app->get('/books', static fn (): Response => new Response(200));
+        $response = $this->app->handle($input);
+
+        self::assertSame(404, $response->getStatusCode());
+        self::assertFalse($response->hasHeader('Allow'));
+        self::assertSame('yes', $response->getHeaderLine('Visited'));
+        self::assertSame($hosts, $input->getHeader('Host'));
     }
 
     public function testGlobalMiddlewareCanDispatchTwiceToDifferentRoutesWithoutConsumingTheStack(): void

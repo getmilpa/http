@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Milpa\Http;
 
 use Milpa\Http\Routing\HandlerReference;
+use Milpa\Http\Routing\HostPattern;
 use Milpa\Http\Routing\MatchStatus;
 use Milpa\Http\Routing\Route;
 use Milpa\Http\Routing\RouteResult;
@@ -158,7 +159,19 @@ final class MicroApp implements RequestHandlerInterface
     /** Run global middleware before consulting the router, including for 404 and 405 responses. */
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        return MiddlewarePipeline::run($request, $this->middleware, $this->dispatch(...));
+        if ($this->middleware === []) {
+            return $this->dispatch($request);
+        }
+
+        return MiddlewarePipeline::run($request, $this->middleware, function (ServerRequestInterface $forwarded) use ($request): ResponseInterface {
+            // A path rewrite with PSR-7 withUri() can replace the original Host.
+            // Check the input only when middleware forwards a different request.
+            if ($forwarded !== $request && HostPattern::fromRequest($request) === null) {
+                return $this->responses->createResponse(404);
+            }
+
+            return $this->dispatch($forwarded);
+        });
     }
 
     private function dispatch(ServerRequestInterface $request): ResponseInterface
