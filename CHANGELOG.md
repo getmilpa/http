@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/getmilpa/http/compare/v0.8.2...v0.9.0) (2026-12-27)
+
+
+### Features
+
+* **http:** add body-hash ETag/tag cache and 404-only URL history middleware ([9237554](https://github.com/getmilpa/http/commit/92375549ef55ece80c8ed5d689f288fff2b04fa7))
+
 ## [0.8.2](https://github.com/getmilpa/http/compare/v0.8.1...v0.8.2) (2026-12-27)
 
 
