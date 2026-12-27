@@ -11,7 +11,8 @@ The handler and its middleware run with `HEAD` as the request method. If either
 compares the method with `GET` to protect or to skip something, include `HEAD`.
 
 `MicroApp` sends no body for `HEAD`. A host that calls the router itself must
-drop the body too, and must not start a streamed one.
+drop the body too, and must not start a streamed one. `milpa/runtime` does both
+from 0.20.1, and Composer refuses to install this version with an older one.
 
 ## After 0.6.0 — optional host patterns
 

@@ -31,6 +31,9 @@
     "nyholm/psr7": "PSR-17 implementation for the Nyholm incoming request creator",
     "nyholm/psr7-server": "Read PHP globals or explicit server arrays through IncomingRequestFactory::creator()"
   },
+  "conflict": {
+    "milpa/runtime": "<0.20.1"
+  },
   "require-dev": {
     "phpunit/phpunit": "^11.5",
     "phpstan/phpstan": "^2.1",
