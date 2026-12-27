@@ -58,6 +58,10 @@ final class Router implements RouterInterface
     /**
      * Resolves the request to a typed result — always MATCHED, NOT_FOUND or
      * METHOD_NOT_ALLOWED, never null.
+     *
+     * `HEAD` asks for what `GET` would answer, without the content (RFC 9110 §9.3.2). A route that
+     * names `HEAD` always wins. When none does, the request reaches the route `GET` would reach.
+     * `GET` never falls back to `HEAD`, and `allowedMethods` lists only the verbs routes declare.
      */
     public function match(ServerRequestInterface $request): RouteResult
     {
@@ -67,6 +71,21 @@ final class Router implements RouterInterface
         }
         $parts = explode('/', trim(rtrim($request->getUri()->getPath(), '/') ?: '/', '/'));
         $method = HttpMethod::tryFrom(strtoupper($request->getMethod()));
+        $result = $this->firstMatch($labels, $parts, $method);
+
+        return $method === HttpMethod::HEAD && \in_array(HttpMethod::GET, $result->allowedMethods, true)
+            ? $this->firstMatch($labels, $parts, HttpMethod::GET)
+            : $result;
+    }
+
+    /**
+     * Walk the table once, in priority order, for exactly the given verb.
+     *
+     * @param list<string> $labels
+     * @param list<string> $parts
+     */
+    private function firstMatch(array $labels, array $parts, ?HttpMethod $method): RouteResult
+    {
         $allowedElsewhere = [];
 
         foreach ($this->routes as $route) {

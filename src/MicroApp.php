@@ -156,8 +156,32 @@ final class MicroApp implements RequestHandlerInterface
         return $this;
     }
 
-    /** Run global middleware before consulting the router, including for 404 and 405 responses. */
+    /**
+     * Run global middleware before consulting the router, including for 404 and 405 responses.
+     * The answer to a `HEAD` request never carries a body, whichever layer produced it.
+     */
     public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $response = $this->respond($request);
+
+        return strcasecmp($request->getMethod(), 'HEAD') === 0 ? $this->withoutBody($response) : $response;
+    }
+
+    /**
+     * Keep every header and drop the content (RFC 9110 §9.3.2). A known size becomes the
+     * `Content-Length` that `GET` would have, unless the response already declares one.
+     */
+    private function withoutBody(ResponseInterface $response): ResponseInterface
+    {
+        $size = $response->getBody()->getSize();
+        if ($size > 0 && !$response->hasHeader('Content-Length')) {
+            $response = $response->withHeader('Content-Length', (string) $size);
+        }
+
+        return $response->withBody($this->responses->createResponse()->getBody());
+    }
+
+    private function respond(ServerRequestInterface $request): ResponseInterface
     {
         if ($this->middleware === []) {
             return $this->dispatch($request);

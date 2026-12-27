@@ -1,5 +1,18 @@
 # Upgrading
 
+## After 0.8.1 — `HEAD` reaches `GET` routes
+
+`Router::match()` used to answer `METHOD_NOT_ALLOWED` to a `HEAD` request unless
+a route declared `HEAD`. It now returns the route `GET` would reach, as RFC 9110
+§9.3.2 describes. A route that declares `HEAD` still wins, and `GET` never
+reaches a route that declares only `HEAD`.
+
+The handler and its middleware run with `HEAD` as the request method. If either
+compares the method with `GET` to protect or to skip something, include `HEAD`.
+
+`MicroApp` sends no body for `HEAD`. A host that calls the router itself must
+drop the body too, and must not start a streamed one.
+
 ## After 0.6.0 — optional host patterns
 
 Existing constructor, `group()` and `crud()` arguments retain their positions.

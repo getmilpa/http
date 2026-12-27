@@ -28,6 +28,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
@@ -59,13 +60,16 @@ final class MicroAppTest extends TestCase
     public function testAllVerbsAndTheAllowHeaderUseTheSameOrderedRouteTable(): void
     {
         $path = '/books';
-        $write = static fn (ServerRequestInterface $request): Response => new Response(200, [], $request->getMethod());
+        $write = static fn (ServerRequestInterface $request): Response => new Response(200, ['Verb' => $request->getMethod()], $request->getMethod());
         $this->app->put($path, $write)->patch($path, $write)->delete($path, $write)
             ->route([HttpMethod::HEAD, 'patch'], $path, $write)
             ->route('options', $path, $write);
 
         foreach (['PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as $verb) {
-            self::assertSame($verb, (string) $this->app->handle(new ServerRequest($verb, $path))->getBody());
+            $response = $this->app->handle(new ServerRequest($verb, $path));
+            self::assertSame($verb, $response->getHeaderLine('Verb'));
+            self::assertSame($verb === 'HEAD' ? '' : $verb, (string) $response->getBody());
+            self::assertSame($verb === 'HEAD' ? '4' : '', $response->getHeaderLine('Content-Length'));
         }
         $miss = $this->app->handle(new ServerRequest('GET', $path));
         self::assertSame(405, $miss->getStatusCode());
@@ -225,6 +229,95 @@ final class MicroAppTest extends TestCase
         $app = new MicroApp(new Psr17Factory(), new Router(new Route('/', handler: $reference)));
         $this->expectException(\LogicException::class);
         $app->handle(new ServerRequest('GET', '/'));
+    }
+
+    #[TestWith(['HEAD'])]
+    #[TestWith(['head'])]
+    public function testHeadRunsTheGetRouteAndSendsItsHeadersWithoutTheBody(string $verb): void
+    {
+        $this->app->route('GET', '/books/{id}', static function (ServerRequestInterface $request, RouteResult $match): ResponseInterface {
+            return new Response(200, [
+                'Content-Type' => 'text/plain',
+                'Verb' => $request->getMethod(),
+                'Book' => $match->parameter('tenant') . $match->parameter('id'),
+            ], 'número 42');
+        }, new VisitedLayer(), host: '{tenant}.example');
+        $get = $this->app->handle(new ServerRequest('GET', 'https://shop.example/books/42'));
+        $head = $this->app->handle(new ServerRequest($verb, 'https://shop.example/books/42'));
+
+        self::assertSame('número 42', (string) $get->getBody());
+        self::assertFalse($get->hasHeader('Content-Length'));
+        self::assertSame(200, $head->getStatusCode());
+        self::assertSame('', (string) $head->getBody());
+        self::assertSame(array_replace($get->getHeaders(), ['Verb' => [$verb], 'Content-Length' => ['10']]), $head->getHeaders());
+    }
+
+    public function testARouteThatNamesHeadWinsOverAnEarlierGetRoute(): void
+    {
+        $this->app->get('/report', static fn (): never => self::fail('The route that names HEAD must win.'))
+            ->route('HEAD', '/report', static fn (): Response => new Response(204, ['Report' => 'cheap']));
+        $response = $this->app->handle(new ServerRequest('HEAD', '/report'));
+
+        self::assertSame(204, $response->getStatusCode());
+        self::assertSame('cheap', $response->getHeaderLine('Report'));
+        self::assertFalse($response->hasHeader('Content-Length'));
+    }
+
+    public function testGetIsStillRefusedWhereOnlyHeadIsDeclared(): void
+    {
+        $this->app->route('HEAD', '/report', static fn (): never => self::fail('GET must not reach a HEAD route.'));
+        $response = $this->app->handle(new ServerRequest('GET', '/report'));
+
+        self::assertSame(405, $response->getStatusCode());
+        self::assertSame('HEAD', $response->getHeaderLine('Allow'));
+    }
+
+    #[TestWith(['/form', 405, 'POST'])]
+    #[TestWith(['/absent', 404, ''])]
+    #[TestWith(['/early', 429, ''])]
+    public function testNoLayerCanGiveAHeadResponseABody(string $path, int $status, string $allow): void
+    {
+        $this->app->use(new CallbackLayer(static function (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface {
+            $response = $request->getUri()->getPath() === '/early' ? new Response(429) : $next->handle($request);
+            $response->getBody()->write('Refused');
+
+            return $response->withHeader('Content-Type', 'text/plain')->withHeader('Vary', 'Accept');
+        }));
+        $this->app->post('/form', static fn (): never => self::fail('HEAD must not reach a POST route.'));
+        $response = $this->app->handle(new ServerRequest('HEAD', $path));
+
+        self::assertSame($status, $response->getStatusCode());
+        self::assertSame($allow, $response->getHeaderLine('Allow'));
+        self::assertSame('text/plain', $response->getHeaderLine('Content-Type'));
+        self::assertSame('Accept', $response->getHeaderLine('Vary'));
+        self::assertSame('7', $response->getHeaderLine('Content-Length'));
+        self::assertSame('', (string) $response->getBody());
+        self::assertSame('Refused', (string) $this->app->handle(new ServerRequest('PATCH', $path))->getBody());
+    }
+
+    public function testALengthTheHandlerDeclaredIsKeptAndAnUnknownOneIsNotInvented(): void
+    {
+        $unsized = $this->createStub(StreamInterface::class);
+        $unsized->method('getSize')->willReturn(null);
+        $unsized->method('__toString')->willReturn('unsized');
+        $this->app->get('/declared', static fn (): Response => new Response(200, ['Content-Length' => '9000'], 'preview'))
+            ->get('/unsized', static fn (): Response => new Response(200, [], $unsized));
+        $declared = $this->app->handle(new ServerRequest('HEAD', '/declared'));
+        $unknown = $this->app->handle(new ServerRequest('HEAD', '/unsized'));
+
+        self::assertSame(['9000'], $declared->getHeader('Content-Length'));
+        self::assertFalse($unknown->hasHeader('Content-Length'));
+        self::assertSame(['', ''], [(string) $declared->getBody(), (string) $unknown->getBody()]);
+    }
+
+    public function testTheVerbTheClientSentDecidesEvenWhenALayerRewritesIt(): void
+    {
+        $this->app->use(new CallbackLayer(static fn (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface
+            => $next->handle($request->withMethod($request->getMethod() === 'HEAD' ? 'GET' : 'HEAD'))));
+        $this->app->route(['GET', 'HEAD'], '/', static fn (): Response => new Response(200, [], 'home'));
+
+        self::assertSame('', (string) $this->app->handle(new ServerRequest('HEAD', '/'))->getBody());
+        self::assertSame('home', (string) $this->app->handle(new ServerRequest('GET', '/'))->getBody());
     }
 
     public function testEmptyVerbListsAreRejectedAtRegistration(): void
