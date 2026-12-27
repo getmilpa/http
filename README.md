@@ -73,11 +73,16 @@ immediately. Pass one middleware instance or a list as the third argument to
 request handler can replace the callback. Both the handler and route middleware
 can read the match with `$request->getAttribute(RouteResult::ATTRIBUTE)`.
 
-Use `$app->route(['GET', 'HEAD'], '/health', $handler, name: 'health')` for
-multiple verbs. The app returns 404 for a missing route and 405 with `Allow`
+Use `$app->route(['PUT', 'PATCH'], '/books/{id}', $handler, name: 'books.save')`
+for multiple verbs. The app returns 404 for a missing route and 405 with `Allow`
 for a method mismatch. `$app->router()` returns the current immutable router.
 A router supplied at construction retains priority. Its controller references
 can name static actions or classes with a zero-argument constructor.
+
+A `HEAD` request runs the route that `GET` would reach. The handler still reads
+`HEAD` from the request, and the app sends its status and headers with an empty
+body. Declare `HEAD` on a route of its own when a cheaper answer exists: that
+route wins, whatever the order. `Allow` lists only the verbs routes declare.
 
 ## What it is
 

@@ -20,6 +20,7 @@ use Milpa\Http\Routing\MatchStatus;
 use Milpa\Http\Routing\Route;
 use Milpa\Http\Routing\Router;
 use Nyholm\Psr7\ServerRequest;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class RouterTest extends TestCase
@@ -178,5 +179,53 @@ final class RouterTest extends TestCase
         $result = $router->match(new ServerRequest('GET', '/posts/1'));
 
         $this->assertSame(MatchStatus::NOT_FOUND, $result->status);
+    }
+
+    /** @param list<Route> $before the entries registered ahead of the one that names HEAD */
+    #[TestWith([[]])]
+    #[TestWith([[new Route('/posts/{slug}')]])]
+    #[TestWith([[new Route('/posts/today'), new Route('/posts/{slug}', [HttpMethod::POST, HttpMethod::GET])]])]
+    public function testARouteThatNamesHeadAnswersItWhateverGetRouteCameFirst(array $before): void
+    {
+        $named = new Route('/posts/{id}', HttpMethod::HEAD);
+        $result = (new Router(...[...$before, $named, new Route('/posts/{late}')]))->match(new ServerRequest('HEAD', '/posts/today'));
+
+        self::assertSame($named, $result->route);
+        self::assertSame(['id' => 'today'], $result->parameters);
+    }
+
+    #[TestWith(['HEAD'])]
+    #[TestWith(['head'])]
+    public function testHeadFallsBackToTheRouteGetWouldReach(string $verb): void
+    {
+        $router = new Router(
+            new Route('/posts/{id}', HttpMethod::POST),
+            new Route('/posts/{id}', host: 'other.example'),
+            new Route('/posts/{slug}', [HttpMethod::PUT, HttpMethod::GET], host: '{tenant}.example'),
+            new Route('/posts/{late}'),
+        );
+        $get = $router->match(new ServerRequest('GET', 'https://shop.example/posts/today/'));
+        $head = $router->match(new ServerRequest($verb, 'https://shop.example/posts/today/'));
+
+        self::assertSame(['tenant' => 'shop', 'slug' => 'today'], $head->parameters);
+        self::assertSame($router->routes()[2], $head->route);
+        self::assertEquals($get, $head);
+    }
+
+    public function testGetNeverFallsBackToHead(): void
+    {
+        $result = (new Router(new Route('/posts', HttpMethod::HEAD)))->match(new ServerRequest('GET', '/posts'));
+
+        self::assertSame(MatchStatus::METHOD_NOT_ALLOWED, $result->status);
+        self::assertSame([HttpMethod::HEAD], $result->allowedMethods);
+    }
+
+    public function testAMissNamesOnlyTheDeclaredVerbs(): void
+    {
+        $router = new Router(new Route('/posts', HttpMethod::POST), new Route('/pages'));
+
+        self::assertSame([HttpMethod::POST], $router->match(new ServerRequest('HEAD', '/posts'))->allowedMethods);
+        self::assertSame([HttpMethod::GET], $router->match(new ServerRequest('DELETE', '/pages'))->allowedMethods);
+        self::assertSame(MatchStatus::NOT_FOUND, $router->match(new ServerRequest('HEAD', '/absent'))->status);
     }
 }
