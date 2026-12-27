@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.2](https://github.com/getmilpa/http/compare/v0.8.1...v0.8.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **routing:** answer HEAD from the route GET would reach ([b102abe](https://github.com/getmilpa/http/commit/b102abefaff3fd9f5742e5d619e7b53344981642))
+* **routing:** declare conflict with milpa/runtime before HEAD body stripping ([0074ed2](https://github.com/getmilpa/http/commit/0074ed2adb92c623d4dec96f6972c5e62732fe2d))
+
 ## [0.8.1](https://github.com/getmilpa/http/compare/v0.8.0...v0.8.1) (2026-12-26)
 
 
